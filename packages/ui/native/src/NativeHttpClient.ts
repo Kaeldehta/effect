@@ -474,6 +474,10 @@ class Response extends Inspectable.Class implements HttpClientResponse.HttpClien
     )
   }
 
+  get trailers(): Effect.Effect<Headers.Headers, HttpClientError.HttpClientError> {
+    return Effect.fail(this.decodeError("React Native can't read response trailers"))
+  }
+
   toJSON(): unknown {
     return HttpIncomingMessage.inspect(this, {
       _id: "HttpClientResponse",

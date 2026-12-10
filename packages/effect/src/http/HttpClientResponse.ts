@@ -103,6 +103,22 @@ export interface HttpClientResponse extends HttpIncomingMessage.HttpIncomingMess
    * connection, such as fetch, never produce a `101` and fail the same way.
    */
   readonly upgrade: Effect.Effect<Socket.Socket, Error.HttpClientError>
+  /**
+   * Waits for the body to end and returns the trailer fields the server sent
+   * after it.
+   *
+   * **Details**
+   *
+   * Succeeds with empty headers when the server sent none. Reading the
+   * trailers does not consume the body: read it first, or concurrently,
+   * since the trailers only arrive once the body has been read to its end.
+   * gRPC, for example, sends a call's status in the trailers.
+   *
+   * Fails with a `DecodeError` when the body ends abnormally. Backends that
+   * cannot see trailers, such as fetch, fail the same way, so that a missing
+   * trailer is never confused with one the backend could not read.
+   */
+  readonly trailers: Effect.Effect<Headers.Headers, Error.HttpClientError>
 }
 
 /**
@@ -571,6 +587,18 @@ class WebHttpClientResponse extends Inspectable.Class implements HttpClientRespo
           request: this.request,
           response: this,
           description: "fetch cannot hand over the connection of an HTTP upgrade"
+        })
+      })
+    )
+  }
+
+  get trailers(): Effect.Effect<Headers.Headers, Error.HttpClientError> {
+    return Effect.fail(
+      new Error.HttpClientError({
+        reason: new Error.DecodeError({
+          request: this.request,
+          response: this,
+          description: "fetch cannot read response trailers"
         })
       })
     )

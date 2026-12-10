@@ -467,6 +467,18 @@ class ClientResponseImpl extends IncomingMessageImpl<HttpClientError.HttpClientE
     )
   }
 
+  get trailers(): Effect.Effect<Headers.Headers, HttpClientError.HttpClientError> {
+    return Effect.fail(
+      new HttpClientError.HttpClientError({
+        reason: new HttpClientError.DecodeError({
+          request: this.request,
+          response: this,
+          description: "XMLHttpRequest cannot read response trailers"
+        })
+      })
+    )
+  }
+
   override toString(): string {
     return `ClientResponse(${this.status})`
   }

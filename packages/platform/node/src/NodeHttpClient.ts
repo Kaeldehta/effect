@@ -248,6 +248,7 @@ export const makeUndici = Effect.gen(function*() {
 interface UndiciResponseSource {
   readonly statusCode: number
   readonly headers: Undici.Dispatcher.ResponseData["headers"]
+  readonly trailers?: Undici.Dispatcher.ResponseData["trailers"] | undefined
   readonly body: Readable & { arrayBuffer(): Promise<ArrayBuffer> }
   readonly upgraded?: Duplex | undefined
 }
@@ -374,6 +375,42 @@ const convertFormData = (formData: FormData, undici: typeof Undici): Undici.Form
 function noopErrorHandler(_: any) {}
 
 const formDecoder = new TextDecoder("utf-8", { ignoreBOM: true })
+
+// Both undici and node:http fill in the trailers before the body emits "end".
+const awaitTrailers = (
+  response: HttpClientResponse,
+  body: Readable,
+  read: () => Readonly<Record<string, string | undefined>>
+): Effect.Effect<Headers.Headers, Error.HttpClientError> =>
+  Effect.callback<Headers.Headers, Error.HttpClientError>((resume) => {
+    if (body.readableEnded) {
+      resume(Effect.succeed(Headers.fromInput(read())))
+      return
+    }
+    const onEnd = () => {
+      cleanup()
+      resume(Effect.succeed(Headers.fromInput(read())))
+    }
+    const onClose = () => {
+      cleanup()
+      resume(Effect.fail(
+        new Error.HttpClientError({
+          reason: new Error.DecodeError({
+            request: response.request,
+            response,
+            description: "The body closed before its trailers arrived"
+          })
+        })
+      ))
+    }
+    const cleanup = () => {
+      body.off("end", onEnd)
+      body.off("close", onClose)
+    }
+    body.on("end", onEnd)
+    body.on("close", onClose)
+    return Effect.sync(cleanup)
+  })
 
 class UndiciResponse extends Inspectable.Class implements HttpClientResponse, Pipeable {
   readonly [IncomingMessage.TypeId]: typeof IncomingMessage.TypeId
@@ -514,6 +551,10 @@ class UndiciResponse extends Inspectable.Class implements HttpClientResponse, Pi
 
   get upgrade(): Effect.Effect<Socket.Socket, Error.HttpClientError> {
     return upgradeSocket(this, this.source.upgraded)
+  }
+
+  get trailers(): Effect.Effect<Headers.Headers, Error.HttpClientError> {
+    return awaitTrailers(this, this.source.body, () => this.source.trailers ?? {})
   }
 
   toJSON(): unknown {
@@ -960,6 +1001,10 @@ class NodeHttpResponse extends NodeHttpIncomingMessage<Error.HttpClientError> im
 
   get upgrade(): Effect.Effect<Socket.Socket, Error.HttpClientError> {
     return upgradeSocket(this, this.upgraded)
+  }
+
+  get trailers(): Effect.Effect<Headers.Headers, Error.HttpClientError> {
+    return awaitTrailers(this, this.source, () => this.source.trailers)
   }
 
   cachedCookies?: Cookies.Cookies
